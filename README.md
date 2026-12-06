@@ -19,6 +19,19 @@ sudo pacman -S --needed curl python qt6-base qt6-declarative qt6-svg qt6-wayland
 
 ## Install
 
+### Arch Linux (AUR)
+
+```sh
+yay -S codexbar-kde        # latest tagged release (pure Plasma 6 widget + upstream helper)
+# or: yay -S codexbar-kde-git
+codexbar-kde-install-upstream
+~/.local/bin/codexbar-linux --background --no-tray
+```
+
+The PKGBUILDs live in [`packaging/arch`](packaging/arch).
+
+### From Source / Per-User
+
 1. Install official `CodexBarCLI`, `CodexBarDesktop`, and sync provider SVG icons:
    ```sh
    make install-upstream

@@ -7,6 +7,7 @@ CLI_VERSION="v0.84.0"
 DESKTOP_VERSION="v0.85.0"
 SKIP_DESKTOP_INSTALL=0
 ICONS_ONLY=0
+NO_ICONS=0
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -31,13 +32,17 @@ while [ "$#" -gt 0 ]; do
             ICONS_ONLY=1
             shift
             ;;
+        --no-icons)
+            NO_ICONS=1
+            shift
+            ;;
         -h|--help)
             cat <<'EOF'
-Usage: install-upstream.sh [--version TAG] [--cli-version TAG] [--desktop-version TAG] [--skip-desktop-install] [--icons-only]
+Usage: install-upstream.sh [--version TAG] [--cli-version TAG] [--desktop-version TAG] [--skip-desktop-install] [--icons-only] [--no-icons]
 
 Downloads and SHA256-verifies official CodexBarCLI and CodexBarDesktop Linux archives
-from steipete/CodexBar GitHub Releases, installs them into ~/.local, and syncs bundled
-provider SVG logos into plasmoid/package/contents/icons/providers/.
+from steipete/CodexBar GitHub Releases, installs them into ~/.local, applies the
+OpenRouter multi-key spend patch, and optionally syncs provider SVG logos into a local checkout.
 EOF
             exit 0
             ;;
@@ -62,6 +67,16 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 ICON_ROOT="$REPO_ROOT/plasmoid/package/contents/icons"
 PROVIDERS_DIR="$ICON_ROOT/providers"
 
+PATCH_SCRIPT=""
+for candidate in \
+    "$SCRIPT_DIR/patch-openrouter-keys.py" \
+    "/usr/share/codexbar-kde/patch-openrouter-keys.py"; do
+    if [ -f "$candidate" ]; then
+        PATCH_SCRIPT="$candidate"
+        break
+    fi
+done
+
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
@@ -79,9 +94,16 @@ if [ "$ICONS_ONLY" -eq 0 ]; then
     sha256sum -c "$CLI_ARCHIVE.sha256"
 fi
 
-curl -fSL "$DESKTOP_BASE_URL/$DESKTOP_ARCHIVE" -o "$DESKTOP_ARCHIVE"
-curl -fSL "$DESKTOP_BASE_URL/$DESKTOP_ARCHIVE.sha256" -o "$DESKTOP_ARCHIVE.sha256"
-sha256sum -c "$DESKTOP_ARCHIVE.sha256"
+NEED_DESKTOP=1
+if [ "$ICONS_ONLY" -eq 0 ] && [ "$SKIP_DESKTOP_INSTALL" -eq 1 ] && [ "$NO_ICONS" -eq 1 ]; then
+    NEED_DESKTOP=0
+fi
+
+if [ "$NEED_DESKTOP" -eq 1 ]; then
+    curl -fSL "$DESKTOP_BASE_URL/$DESKTOP_ARCHIVE" -o "$DESKTOP_ARCHIVE"
+    curl -fSL "$DESKTOP_BASE_URL/$DESKTOP_ARCHIVE.sha256" -o "$DESKTOP_ARCHIVE.sha256"
+    sha256sum -c "$DESKTOP_ARCHIVE.sha256"
+fi
 
 if [ "$ICONS_ONLY" -eq 0 ]; then
     CLI_DIR="$HOME/.local/lib/codexbar-cli"
@@ -92,30 +114,36 @@ if [ "$ICONS_ONLY" -eq 0 ]; then
     rm -rf "$CLI_DIR"
     mv "$CLI_STAGE" "$CLI_DIR"
     ln -sfn "$CLI_DIR/codexbar" "$HOME/.local/bin/codexbar"
-    python3 "$SCRIPT_DIR/patch-openrouter-keys.py" "$CLI_DIR/CodexBar_CodexBarCore.bundle/openrouter.js"
+    if [ -n "$PATCH_SCRIPT" ] && [ -f "$CLI_DIR/CodexBar_CodexBarCore.bundle/openrouter.js" ]; then
+        python3 "$PATCH_SCRIPT" "$CLI_DIR/CodexBar_CodexBarCore.bundle/openrouter.js"
+    fi
     echo "Installed CodexBarCLI: $("$HOME/.local/bin/codexbar" --version)"
 fi
 
-tar -xzf "$DESKTOP_ARCHIVE"
-DESKTOP_DIR="${DESKTOP_ARCHIVE%.tar.gz}"
+if [ "$NEED_DESKTOP" -eq 1 ]; then
+    tar -xzf "$DESKTOP_ARCHIVE"
+    DESKTOP_DIR="${DESKTOP_ARCHIVE%.tar.gz}"
 
-if [ "$ICONS_ONLY" -eq 0 ] && [ "$SKIP_DESKTOP_INSTALL" -eq 0 ]; then
-    python3 "$DESKTOP_DIR/Integrations/Linux/install.py" --cli "$HOME/.local/bin/codexbar" --no-autostart
-    echo "Installed CodexBarDesktop: $("$HOME/.local/bin/codexbar-linux" --version)"
-fi
+    if [ "$ICONS_ONLY" -eq 0 ] && [ "$SKIP_DESKTOP_INSTALL" -eq 0 ]; then
+        python3 "$DESKTOP_DIR/Integrations/Linux/install.py" --cli "$HOME/.local/bin/codexbar" --no-autostart
+        echo "Installed CodexBarDesktop: $("$HOME/.local/bin/codexbar-linux" --version)"
+    fi
 
-mkdir -p "$PROVIDERS_DIR"
-rm -f "$PROVIDERS_DIR"/*.svg
-if [ -f "$DESKTOP_DIR/THIRD_PARTY_NOTICES" ]; then
-    cp "$DESKTOP_DIR/THIRD_PARTY_NOTICES" "$ICON_ROOT/THIRD_PARTY_NOTICES"
-fi
+    if [ "$NO_ICONS" -eq 0 ] && [ -d "$ICON_ROOT" ] && [ -w "$ICON_ROOT" ]; then
+        mkdir -p "$PROVIDERS_DIR"
+        rm -f "$PROVIDERS_DIR"/*.svg
+        if [ -f "$DESKTOP_DIR/THIRD_PARTY_NOTICES" ]; then
+            cp "$DESKTOP_DIR/THIRD_PARTY_NOTICES" "$ICON_ROOT/THIRD_PARTY_NOTICES"
+        fi
 
-SVG_COUNT=0
-if [ -d "$DESKTOP_DIR/Integrations/Omarchy/icons" ]; then
-    for svg in "$DESKTOP_DIR"/Integrations/Omarchy/icons/ProviderIcon-*.svg; do
-        [ -f "$svg" ] || continue
-        cp "$svg" "$PROVIDERS_DIR/"
-        SVG_COUNT=$((SVG_COUNT + 1))
-    done
+        SVG_COUNT=0
+        if [ -d "$DESKTOP_DIR/Integrations/Omarchy/icons" ]; then
+            for svg in "$DESKTOP_DIR"/Integrations/Omarchy/icons/ProviderIcon-*.svg; do
+                [ -f "$svg" ] || continue
+                cp "$svg" "$PROVIDERS_DIR/"
+                SVG_COUNT=$((SVG_COUNT + 1))
+            done
+        fi
+        echo "Synced $SVG_COUNT provider SVG icon(s) into $PROVIDERS_DIR"
+    fi
 fi
-echo "Synced $SVG_COUNT provider SVG icon(s) into $PROVIDERS_DIR"
