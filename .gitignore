@@ -1,0 +1,6 @@
+.local/
+*.swp
+*~
+.DS_Store
+plasmoid/package/contents/icons/providers/*.svg
+plasmoid/package/contents/icons/THIRD_PARTY_NOTICES
